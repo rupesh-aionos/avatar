@@ -46,7 +46,22 @@ build/
 
 
 # --- Project-specific ignored files ---
-
+google_credentials.json
+package-lock.json
+poppler/
+*.mp3
+*.mp4
+*.wav
+*.avi
+*.mkv
+*.gif
+*.webm
+*.jpg
+*.jpeg
+*.png
+temp_output/
+outputs/
+uploads/
 
 # Logs
 *.log
