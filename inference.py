@@ -8,53 +8,45 @@ import torch, face_detection
 from models import Wav2Lip
 import platform
 
-parser = argparse.ArgumentParser(description='Inference code to lip-sync videos in the wild using Wav2Lip models')
+parser = None
 
-parser.add_argument('--checkpoint_path', type=str, 
-					help='Name of saved checkpoint to load weights from', required=True)
+args = None
 
-parser.add_argument('--face', type=str, 
-					help='Filepath of video/image that contains faces to use', required=True)
-parser.add_argument('--audio', type=str, 
-					help='Filepath of video/audio file to use as raw audio source', required=True)
-parser.add_argument('--outfile', type=str, help='Video path to save result. See default for an e.g.', 
-								default='results/result_voice.mp4')
+def run_inference(checkpoint_path, face_path, audio_path, outfile,
+                  img_size=96,
+                  wav2lip_batch_size=128,
+                  face_det_batch_size=16,
+                  static=False,
+                  resize_factor=1,
+                  fps=25,
+                  pads=[20, 30, 20, 20],
+                  rotate=False,
+                  crop=[0, -1, 0, -1],
+                  box=[-1, -1, -1, -1],
+                  nosmooth=False):
 
-parser.add_argument('--static', type=bool, 
-					help='If True, then use only first video frame for inference', default=False)
-parser.add_argument('--fps', type=float, help='Can be specified only if input is a static image (default: 25)', 
-					default=25., required=False)
+    import argparse
 
-parser.add_argument('--pads', nargs='+', type=int, default=[0, 10, 0, 0], 
-					help='Padding (top, bottom, left, right). Please adjust to include chin at least')
+    global args
+    args = argparse.Namespace()
 
-parser.add_argument('--face_det_batch_size', type=int, 
-					help='Batch size for face detection', default=16)
-parser.add_argument('--wav2lip_batch_size', type=int, help='Batch size for Wav2Lip model(s)', default=128)
+    args.checkpoint_path = checkpoint_path
+    args.face = face_path
+    args.audio = audio_path
+    args.outfile = outfile
+    args.img_size = img_size
+    args.wav2lip_batch_size = wav2lip_batch_size
+    args.face_det_batch_size = face_det_batch_size
+    args.static = static
+    args.resize_factor = resize_factor
+    args.fps = fps
+    args.pads = pads
+    args.rotate = rotate
+    args.crop = crop
+    args.box = box
+    args.nosmooth = nosmooth
 
-parser.add_argument('--resize_factor', default=1, type=int, 
-			help='Reduce the resolution by this factor. Sometimes, best results are obtained at 480p or 720p')
-
-parser.add_argument('--crop', nargs='+', type=int, default=[0, -1, 0, -1], 
-					help='Crop video to a smaller region (top, bottom, left, right). Applied after resize_factor and rotate arg. ' 
-					'Useful if multiple face present. -1 implies the value will be auto-inferred based on height, width')
-
-parser.add_argument('--box', nargs='+', type=int, default=[-1, -1, -1, -1], 
-					help='Specify a constant bounding box for the face. Use only as a last resort if the face is not detected.'
-					'Also, might work only if the face is not moving around much. Syntax: (top, bottom, left, right).')
-
-parser.add_argument('--rotate', default=False, action='store_true',
-					help='Sometimes videos taken from a phone can be flipped 90deg. If true, will flip video right by 90deg.'
-					'Use if you get a flipped result, despite feeding a normal looking video')
-
-parser.add_argument('--nosmooth', default=False, action='store_true',
-					help='Prevent smoothing face detections over a short temporal window')
-
-args = parser.parse_args()
-args.img_size = 96
-
-if os.path.isfile(args.face) and args.face.split('.')[1] in ['jpg', 'png', 'jpeg']:
-	args.static = True
+    main()
 
 def get_smoothened_boxes(boxes, T):
 	for i in range(len(boxes)):
@@ -178,103 +170,128 @@ def load_model(path):
 	model = model.to(device)
 	return model.eval()
 
+import argparse
+
+def parse_args():
+    parser = argparse.ArgumentParser(description='Run Wav2Lip Inference')
+    parser.add_argument('--checkpoint_path', type=str, required=True, help='Path to model checkpoint')
+    parser.add_argument('--face', type=str, required=True, help='Path to face video/image')
+    parser.add_argument('--audio', type=str, required=True, help='Path to audio file')
+    parser.add_argument('--outfile', type=str, required=True, help='Output file path')
+    parser.add_argument('--img_size', type=int, default=96, help='Image size')
+    parser.add_argument('--wav2lip_batch_size', type=int, default=128, help='Batch size for Wav2Lip')
+    parser.add_argument('--face_det_batch_size', type=int, default=16, help='Batch size for face detection')
+    parser.add_argument('--static', action='store_true', help='Static mode')
+    parser.add_argument('--resize_factor', type=int, default=1, help='Resize factor')
+    parser.add_argument('--fps', type=float, default=25, help='Frames per second')
+    parser.add_argument('--pads', nargs=4, type=int, default=[20, 30, 20, 20], help='Padding')
+    parser.add_argument('--rotate', action='store_true', help='Rotate frames')
+    parser.add_argument('--crop', nargs=4, type=int, default=[0, -1, 0, -1], help='Crop coordinates')
+    parser.add_argument('--box', nargs=4, type=int, default=[-1, -1, -1, -1], help='Box coordinates')
+    parser.add_argument('--nosmooth', action='store_true', help='Disable smoothing')
+
+
+    return parser.parse_args()
+
 def main():
-	if not os.path.isfile(args.face):
-		raise ValueError('--face argument must be a valid path to video/image file')
+    global args
+    args = parse_args()
 
-	elif args.face.split('.')[1] in ['jpg', 'png', 'jpeg']:
-		full_frames = [cv2.imread(args.face)]
-		fps = args.fps
+    if not os.path.isfile(args.face):
+        raise ValueError('--face argument must be a valid path to video/image file')
 
-	else:
-		video_stream = cv2.VideoCapture(args.face)
-		fps = video_stream.get(cv2.CAP_PROP_FPS)
+    if args.face.split('.')[-1].lower() in ['jpg', 'png', 'jpeg']:
+        full_frames = [cv2.imread(args.face)]
+        fps = args.fps
+    else:
+        video_stream = cv2.VideoCapture(args.face)
+        fps = video_stream.get(cv2.CAP_PROP_FPS)
 
-		print('Reading video frames...')
+        print('Reading video frames...')
 
-		full_frames = []
-		while 1:
-			still_reading, frame = video_stream.read()
-			if not still_reading:
-				video_stream.release()
-				break
-			if args.resize_factor > 1:
-				frame = cv2.resize(frame, (frame.shape[1]//args.resize_factor, frame.shape[0]//args.resize_factor))
+        full_frames = []
+        while True:
+            still_reading, frame = video_stream.read()
+            if not still_reading:
+                video_stream.release()
+                break
+            if args.resize_factor > 1:
+                frame = cv2.resize(frame, (frame.shape[1]//args.resize_factor, frame.shape[0]//args.resize_factor))
 
-			if args.rotate:
-				frame = cv2.rotate(frame, cv2.cv2.ROTATE_90_CLOCKWISE)
+            if args.rotate:
+                frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
 
-			y1, y2, x1, x2 = args.crop
-			if x2 == -1: x2 = frame.shape[1]
-			if y2 == -1: y2 = frame.shape[0]
+            y1, y2, x1, x2 = args.crop
+            if x2 == -1: x2 = frame.shape[1]
+            if y2 == -1: y2 = frame.shape[0]
 
-			frame = frame[y1:y2, x1:x2]
+            frame = frame[y1:y2, x1:x2]
 
-			full_frames.append(frame)
+            full_frames.append(frame)
 
-	print ("Number of frames available for inference: "+str(len(full_frames)))
+    print("Number of frames available for inference: "+str(len(full_frames)))
 
-	if not args.audio.endswith('.wav'):
-		print('Extracting raw audio...')
-		command = 'ffmpeg -y -i {} -strict -2 {}'.format(args.audio, 'temp/temp.wav')
+    if not args.audio.endswith('.wav'):
+        print('Extracting raw audio...')
+        command = f'ffmpeg -y -i {args.audio} -strict -2 temp/temp.wav'
 
-		subprocess.call(command, shell=True)
-		args.audio = 'temp/temp.wav'
+        subprocess.call(command, shell=True)
+        args.audio = 'temp/temp.wav'
 
-	wav = audio.load_wav(args.audio, 16000)
-	mel = audio.melspectrogram(wav)
-	print(mel.shape)
+    wav = audio.load_wav(args.audio, 16000)
+    mel = audio.melspectrogram(wav)
+    print(mel.shape)
 
-	if np.isnan(mel.reshape(-1)).sum() > 0:
-		raise ValueError('Mel contains nan! Using a TTS voice? Add a small epsilon noise to the wav file and try again')
+    if np.isnan(mel.reshape(-1)).sum() > 0:
+        raise ValueError('Mel contains nan! Using a TTS voice? Add a small epsilon noise to the wav file and try again')
 
-	mel_chunks = []
-	mel_idx_multiplier = 80./fps 
-	i = 0
-	while 1:
-		start_idx = int(i * mel_idx_multiplier)
-		if start_idx + mel_step_size > len(mel[0]):
-			mel_chunks.append(mel[:, len(mel[0]) - mel_step_size:])
-			break
-		mel_chunks.append(mel[:, start_idx : start_idx + mel_step_size])
-		i += 1
+    mel_chunks = []
+    mel_idx_multiplier = 80./fps
+    i = 0
+    while True:
+        start_idx = int(i * mel_idx_multiplier)
+        if start_idx + mel_step_size > len(mel[0]):
+            mel_chunks.append(mel[:, len(mel[0]) - mel_step_size:])
+            break
+        mel_chunks.append(mel[:, start_idx : start_idx + mel_step_size])
+        i += 1
 
-	print("Length of mel chunks: {}".format(len(mel_chunks)))
+    print("Length of mel chunks: {}".format(len(mel_chunks)))
 
-	full_frames = full_frames[:len(mel_chunks)]
+    full_frames = full_frames[:len(mel_chunks)]
 
-	batch_size = args.wav2lip_batch_size
-	gen = datagen(full_frames.copy(), mel_chunks)
+    batch_size = args.wav2lip_batch_size
+    gen = datagen(full_frames.copy(), mel_chunks)
 
-	for i, (img_batch, mel_batch, frames, coords) in enumerate(tqdm(gen, 
-											total=int(np.ceil(float(len(mel_chunks))/batch_size)))):
-		if i == 0:
-			model = load_model(args.checkpoint_path)
-			print ("Model loaded")
+    for i, (img_batch, mel_batch, frames, coords) in enumerate(tqdm(gen,
+        total=int(np.ceil(float(len(mel_chunks))/batch_size)))):
+        if i == 0:
+            model = load_model(args.checkpoint_path)
+            print ("Model loaded")
 
-			frame_h, frame_w = full_frames[0].shape[:-1]
-			out = cv2.VideoWriter('temp/result.avi', 
-									cv2.VideoWriter_fourcc(*'DIVX'), fps, (frame_w, frame_h))
+            frame_h, frame_w = full_frames[0].shape[:-1]
+            out = cv2.VideoWriter('temp/result.avi',
+                                  cv2.VideoWriter_fourcc(*'DIVX'), fps, (frame_w, frame_h))
 
-		img_batch = torch.FloatTensor(np.transpose(img_batch, (0, 3, 1, 2))).to(device)
-		mel_batch = torch.FloatTensor(np.transpose(mel_batch, (0, 3, 1, 2))).to(device)
+        img_batch = torch.FloatTensor(np.transpose(img_batch, (0, 3, 1, 2))).to(device)
+        mel_batch = torch.FloatTensor(np.transpose(mel_batch, (0, 3, 1, 2))).to(device)
 
-		with torch.no_grad():
-			pred = model(mel_batch, img_batch)
+        with torch.no_grad():
+            pred = model(mel_batch, img_batch)
 
-		pred = pred.cpu().numpy().transpose(0, 2, 3, 1) * 255.
-		
-		for p, f, c in zip(pred, frames, coords):
-			y1, y2, x1, x2 = c
-			p = cv2.resize(p.astype(np.uint8), (x2 - x1, y2 - y1))
+        pred = pred.cpu().numpy().transpose(0, 2, 3, 1) * 255.
 
-			f[y1:y2, x1:x2] = p
-			out.write(f)
+        for p, f, c in zip(pred, frames, coords):
+            y1, y2, x1, x2 = c
+            p = cv2.resize(p.astype(np.uint8), (x2 - x1, y2 - y1))
 
-	out.release()
+            f[y1:y2, x1:x2] = p
+            out.write(f)
 
-	command = 'ffmpeg -y -i {} -i {} -strict -2 -q:v 1 {}'.format(args.audio, 'temp/result.avi', args.outfile)
-	subprocess.call(command, shell=platform.system() != 'Windows')
+    out.release()
+
+    command = f'ffmpeg -y -i {args.audio} -i temp/result.avi -strict -2 -q:v 1 {args.outfile}'
+    subprocess.call(command, shell=platform.system() != 'Windows')
 
 if __name__ == '__main__':
-	main()
+    main()

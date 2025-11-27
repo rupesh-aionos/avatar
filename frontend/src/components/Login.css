@@ -1,0 +1,220 @@
+.login-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #0a3d4d 0%, #0d5a6d 50%, #0f7a8f 100%);
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  padding: 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.login-container::before {
+  content: '';
+  position: absolute;
+  width: 400px;
+  height: 400px;
+  background: radial-gradient(circle, rgba(0, 212, 255, 0.1) 0%, transparent 70%);
+  border-radius: 50%;
+  top: -100px;
+  left: -100px;
+  z-index: 0;
+}
+
+.login-container::after {
+  content: '';
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  background: radial-gradient(circle, rgba(0, 168, 232, 0.1) 0%, transparent 70%);
+  border-radius: 50%;
+  bottom: -80px;
+  right: -80px;
+  z-index: 0;
+}
+
+.login-content {
+  position: relative;
+  z-index: 1;
+  max-width: 420px;
+}
+
+.avatar-section {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 30px;
+  animation: slideDown 0.8s ease-out;
+}
+
+.floating-avatar {
+  width: 220px;
+  height: 220px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 24px rgba(0, 212, 255, 0.4));
+  animation: float 3.5s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-15px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-20px) rotate(0deg);
+  }
+  75% {
+    transform: translateY(-12px) rotate(2deg);
+  }
+}
+
+.login-header {
+  text-align: center;
+  margin-bottom: 30px;
+  animation: slideDown 0.8s ease-out 0.1s both;
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.login-title {
+  color: #ffffff;
+  font-weight: 700;
+  margin-bottom: 8px !important;
+  font-size: 2rem !important;
+}
+
+.login-subtitle {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.95rem !important;
+  font-weight: 500;
+}
+
+.login-form {
+  margin-bottom: 30px;
+  animation: slideUp 0.8s ease-out 0.2s both;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.login-input {
+  margin-bottom: 16px !important;
+}
+
+.login-button {
+  transition: all 0.3s ease !important;
+}
+
+.login-button:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.social-buttons {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-bottom: 24px;
+  animation: slideUp 0.8s ease-out 0.3s both;
+}
+
+.social-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(0, 212, 255, 0.3);
+  background: rgba(255, 255, 255, 0.05);
+  color: #00d4ff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.3rem;
+  transition: all 0.3s ease;
+  font-weight: 700;
+}
+
+.social-btn:hover {
+  border-color: #00d4ff;
+  background: rgba(0, 212, 255, 0.1);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 16px rgba(0, 212, 255, 0.2);
+}
+
+.google-btn:hover {
+  color: #4285f4;
+  border-color: #4285f4;
+}
+
+.apple-btn:hover {
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
+.facebook-btn:hover {
+  color: #1877f2;
+  border-color: #1877f2;
+}
+
+@media (max-width: 600px) {
+  .login-title {
+    font-size: 1.5rem !important;
+  }
+
+  .floating-avatar {
+    width: 160px;
+    height: 160px;
+  }
+
+  .login-container::before,
+  .login-container::after {
+    width: 250px;
+    height: 250px;
+  }
+}
+
+.top-left-logo {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  z-index: 100;
+}
+
+.top-left-logo img {
+  width: 400px;   /* adjust as needed */
+  height: auto;   /* keeps aspect ratio */
+}
+
+.page-wrapper {
+  position: relative;
+}
+
+.top-right-logo {
+  position: absolute;
+  top: 20px;
+  right: 20px;   /* ← RIGHT instead of LEFT */
+  z-index: 100;
+}
+
+.top-right-logo img {
+  width: 400px;   /* Same width as left logo */
+  height: auto;
+}
