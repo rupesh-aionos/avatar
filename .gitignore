@@ -49,6 +49,7 @@ build/
 google_credentials.json
 package-lock.json
 poppler/
+poppler.zip
 *.mp3
 *.mp4
 *.wav

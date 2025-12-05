@@ -16,6 +16,10 @@ requests-oauthlib
 gunicorn
 pdf2image==1.17.0
 moviepy
-rembg==2.0.68
+rembg==2.0.61
 Pillow
 google-auth
+comtypes
+Flask
+Flask-CORS
+

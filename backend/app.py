@@ -15,7 +15,10 @@ from pydub import AudioSegment
 import PyPDF2
 from pptx import Presentation
 import fitz  # PyMuPDF
-from moviepy.editor import VideoFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips
+import moviepy.config as mp_config
+mp_config.change_settings({"IMAGEMAGICK_BINARY": None})
+
+from moviepy.editor import VideoFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips, ColorClip
 
 # -----------------------------------------------------------------------------
 # APP + LOGGING
@@ -140,12 +143,12 @@ class CustomTTSClient:
         self.retries = retries
 
     # -------------------------------
-    # MAIN TTS (EDGE-TTS - MALE VOICE)
+    # MAIN TTS (EDGE-TTS - GENDER BASED VOICE)
     # -------------------------------
     async def _edge_generate(self, text, language, gender, out_path):
         voice_map = {
-            ("en", "male"): "en-US-GuyNeural",
-            ("en", "female"): "en-US-JennyNeural",
+            ("en", "male"): "en-IN-PrabhatNeural",
+            ("en", "female"): "en-IN-NeerjaNeural",
             ("hi", "male"): "hi-IN-MadhurNeural",
             ("hi", "female"): "hi-IN-SwaraNeural",
             ("te", "male"): "te-IN-MohanNeural",
@@ -154,9 +157,10 @@ class CustomTTSClient:
             ("ta", "female"): "ta-IN-PallaviNeural",
         }
 
-        lang_key = language.split("-")[0]
-        voice = "en-IN-PrabhatNeural"
-        logger.info(f"Using EDGE-TTS voice → {voice}")
+        lang_key = language.split("-")[0].lower()
+        gender_key = gender.lower()
+        voice = voice_map.get((lang_key, gender_key), "en-US-GuyNeural")  # default to male if not found
+        logger.info(f"Using EDGE-TTS voice → {voice} for {lang_key}-{gender_key}")
 
         # 💥 FIX: force mp3 because Edge-TTS always outputs mp3 internally
         mp3_path = out_path.replace(".wav", ".mp3")
@@ -296,8 +300,10 @@ def pdf_avatar():
         # -----------------------------------------------------------
         # 4. TTS
         # -----------------------------------------------------------
+        gender = request.form.get("gender", "male").lower()
+        logger.info(f"Received gender parameter: {gender}")
         audio_path = os.path.join(temp, "summary.wav")
-        tts_client.generate(summary, "English", "Male", audio_path)
+        tts_client.generate(summary, "en", gender, audio_path)
 
         # -----------------------------------------------------------
         # 5. Wav2Lip
@@ -389,12 +395,14 @@ def ppt_avatar():
             return jsonify({"error": "No text to summarize in PPT slides"}), 400
 
         # Generate TTS wav segments per summarized slide text
+        gender = request.form.get("gender", "male").lower()
+        logger.info(f"Received gender parameter: {gender}")
         tts_files = []
         durations = []
         for i, summary in enumerate(summarized_texts):
             tts_path = os.path.join(temp_dir, f"tts_slide_{i}.wav")
             if summary.strip():
-                tts_client.generate(summary, "English", "Male", tts_path)
+                tts_client.generate(summary, "en", gender, tts_path)
                 audio_seg = AudioSegment.from_wav(tts_path)
                 durations.append(audio_seg.duration_seconds)
                 tts_files.append(tts_path)
@@ -432,7 +440,7 @@ def ppt_avatar():
 
     # Proceed to build final video with slide images and overlay avatar video
     try:
-        slide_images = ppt_to_images(tmp_ppt_path, temp_dir)
+        slide_images = ppt_to_images(tmp_ppt_path, temp_dir) or []
         logger.info(f"PPT slides rendered: {len(slide_images)}")
 
         avatar_clip = VideoFileClip(avatar_video_path)
@@ -458,58 +466,194 @@ def ppt_avatar():
 
 
 # -----------------------------------------------------------------------------
+@app.route("/text-avatar", methods=["POST"])
+def text_avatar():
+    logger.info("=== /text-avatar ===")
+
+    temp = tempfile.mkdtemp(prefix="text_avatar_")
+    logger.info("Temp: %s", temp)
+
+    try:
+        if "face" not in request.files or "text" not in request.form:
+            return jsonify({"error": "Missing face or text"}), 400
+
+        face_file = request.files["face"]
+        text = request.form["text"].strip()
+        if not text:
+            return jsonify({"error": "Text cannot be empty"}), 400
+
+        logger.info("Text length: %d", len(text))
+
+        # -----------------------------------------------------------#
+        # 1. Save face
+        # -----------------------------------------------------------#
+        face_path = os.path.join(temp, face_file.filename)
+        face_file.save(face_path)
+
+        # -----------------------------------------------------------#
+        # 2. TTS directly from provided text
+        # -----------------------------------------------------------#
+        gender = request.form.get("gender", "male").lower()
+        logger.info(f"Received gender parameter: {gender}")
+        audio_path = os.path.join(temp, "text.wav")
+        tts_client.generate(text, "en", gender, audio_path)
+
+        # -----------------------------------------------------------#
+        # 3. Wav2Lip
+        # -----------------------------------------------------------#
+        avatar_video = run_wav2lip(face_path, audio_path)
+
+        # -----------------------------------------------------------#
+        # 4. Resize the video to smaller dimensions for frontend display
+        # -----------------------------------------------------------#
+        avatar_clip = VideoFileClip(avatar_video)
+        resized_clip = avatar_clip.resize(width=640, height=480)
+        resized_path = os.path.join(temp, "resized_text_avatar.mp4")
+        resized_clip.write_videofile(resized_path, fps=24, codec="libx264", audio_codec="aac")
+
+        return send_file(resized_path, as_attachment=True,
+                         download_name="text_avatar.mp4")
+
+    except Exception as e:
+        logger.exception("Error in /text-avatar")
+        return jsonify({"error": str(e), "temp_dir": temp}), 500
+
+
+# -----------------------------------------------------------------------------
+# /voice-avatar endpoint
+# -----------------------------------------------------------------------------
+@app.route("/voice-avatar", methods=["POST"])
+def voice_avatar():
+    logger.info("=== /voice-avatar ===")
+
+    temp = tempfile.mkdtemp(prefix="voice_avatar_")
+    logger.info("Temp: %s", temp)
+
+    try:
+        if "face" not in request.files or "audio" not in request.files:
+            return jsonify({"error": "Missing face or audio file"}), 400
+
+        face_file = request.files["face"]
+        audio_file = request.files["audio"]
+
+        logger.info("Audio file: %s", audio_file.filename)
+
+        # -----------------------------------------------------------#
+        # 1. Save face
+        # -----------------------------------------------------------#
+        face_path = os.path.join(temp, face_file.filename)
+        face_file.save(face_path)
+
+        # -----------------------------------------------------------#
+        # 2. Save audio (convert to wav if needed)
+        # -----------------------------------------------------------#
+        audio_path = os.path.join(temp, "input_audio.wav")
+
+        # Read the uploaded audio file
+        audio_bytes = audio_file.read()
+
+        # Convert to AudioSegment for processing
+        audio_seg = AudioSegment.from_file(BytesIO(audio_bytes))
+
+        # Export as WAV for Wav2Lip
+        audio_seg.export(audio_path, format="wav")
+        logger.info("Audio saved as WAV: %s", audio_path)
+
+        # -----------------------------------------------------------#
+        # 3. Wav2Lip
+        # -----------------------------------------------------------#
+        avatar_video = run_wav2lip(face_path, audio_path)
+
+        # -----------------------------------------------------------#
+        # 4. Create a simple background for the video
+        # -----------------------------------------------------------#
+        avatar_clip = VideoFileClip(avatar_video)
+
+        # Create a colored background
+        bg_clip = ColorClip(size=(640, 480), color=(0, 0, 0), duration=avatar_clip.duration)
+
+        # Resize avatar to fit nicely on the background
+        avatar_resized = avatar_clip.resize(height=400).set_position("center")
+
+        # Composite the video
+        final_clip = CompositeVideoClip([bg_clip, avatar_resized])
+
+        final_path = os.path.join(temp, "voice_avatar.mp4")
+        final_clip.write_videofile(final_path, fps=24, codec="libx264", audio_codec="aac")
+
+        return send_file(final_path, as_attachment=True,
+                         download_name="voice_avatar.mp4")
+
+    except Exception as e:
+        logger.exception("Error in /voice-avatar")
+        return jsonify({"error": str(e), "temp_dir": temp}), 500
 
 
 def ppt_to_images(ppt_path, dest_dir):
-    # Enhanced ppt to images using LibreOffice soffice CLI with potential background preservation
+    """
+    Convert PPT/PPTX → PDF using LibreOffice (cross-platform),
+    then convert PDF → PNG images using PyMuPDF (fitz).
+    """
 
-    # Environment setup - before running soffice, force to use a virtual framebuffer (Xvfb) if on Linux
-    # For Windows, no extra env vars needed
-
-    # LibreOffice sometimes strips background during PNG conversion by default.
-    # One way to work around is to convert slides to PDF, then convert PDF pages to images (which often preserve background better)
-
-    import tempfile
     import os
+    import subprocess
+    import fitz  # PyMuPDF
 
-    # Step 1: Convert pptx to pdf using soffice
-    # Derive pdf path from ppt filename by replacing extension to .pdf
+    os.makedirs(dest_dir, exist_ok=True)
+
+    # -------------------------------
+    # Step 1: Convert PPT → PDF using LibreOffice
+    # -------------------------------
     ppt_basename = os.path.basename(ppt_path)
     pdf_filename = os.path.splitext(ppt_basename)[0] + ".pdf"
     pdf_path = os.path.join(dest_dir, pdf_filename)
 
-    cmd_pdf = [
-        "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-        "--headless",
-        "--convert-to", "pdf",
-        "--outdir", dest_dir,
-        ppt_path
-    ]
-    import subprocess
-    result = subprocess.run(cmd_pdf, capture_output=True, text=True)
-    if result.returncode != 0:
-        logger.error(f"LibreOffice soffice conversion failed. stderr: {result.stderr}")
-        raise RuntimeError("LibreOffice soffice conversion failed.")
+    try:
+        # Use LibreOffice command line to convert PPT to PDF
+        # Command: soffice --headless --convert-to pdf input.pptx --outdir output_dir
+        cmd = [
+            "soffice",
+            "--headless",
+            "--convert-to", "pdf",
+            ppt_path,
+            "--outdir", dest_dir
+        ]
+
+        logger.info(f"Running LibreOffice command: {' '.join(cmd)}")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+        if result.returncode != 0:
+            logger.error(f"LibreOffice stderr: {result.stderr}")
+            raise RuntimeError(f"LibreOffice conversion failed: {result.stderr}")
+
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("LibreOffice conversion timed out")
+    except FileNotFoundError:
+        raise RuntimeError("LibreOffice not found. Please install LibreOffice and ensure 'soffice' is in PATH")
+    except Exception as e:
+        raise RuntimeError(f"LibreOffice failed to convert PPT to PDF: {e}")
 
     if not os.path.exists(pdf_path):
-        logger.error(f"PDF file not found after conversion: {pdf_path}")
-        raise FileNotFoundError(f"PDF file not found after conversion: {pdf_path}")
+        raise FileNotFoundError(f"PDF not created: {pdf_path}")
 
-    # Step 2: Convert PDF pages to PNG images using PyMuPDF (fitz)
-    import fitz
-
+    # -------------------------------
+    # Step 2: Convert PDF → PNG images
+    # -------------------------------
     doc = fitz.open(pdf_path)
     img_paths = []
-    for i in range(len(doc)):
-        page = doc.load_page(i)
-        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))  # 2x scale
 
-        img_path = os.path.join(dest_dir, f"slide_{i}.png")
+    for page_index in range(len(doc)):
+        page = doc.load_page(page_index)
+        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))  # high quality
+
+        img_path = os.path.join(dest_dir, f"slide_{page_index + 1}.png")
         pix.save(img_path)
         img_paths.append(img_path)
-        logger.info(f"Rendered slide {i+1}/{len(doc)} to {img_path}")
+
+        logger.info(f"Rendered slide {page_index + 1}/{len(doc)} → {img_path}")
 
     return img_paths
+
 
 
 # -----------------------------------------------------------------------------
@@ -581,4 +725,4 @@ def auth_google():
 if __name__ == "__main__":
     logger.info("Running server on http://127.0.0.1:5000")
     logger.info("Make sure GROQ_API_KEY is set.")
-    app.run(debug=True, port=5000, use_reloader=False)
+    app.run(debug=True, port=5000, use_reloader=False) 
